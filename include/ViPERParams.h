@@ -1,6 +1,8 @@
 #pragma once
 
 #include <array>
+#include <cstddef>
+#include <cstdint>
 
 #ifndef VERSION_CODE
 #define VERSION_CODE 00000000
@@ -172,6 +174,9 @@ constexpr int kParamDynamicEqBandThreshold = 0x102A5;
 constexpr int kParamDynamicEqBandAttack = 0x102A6;
 constexpr int kParamDynamicEqBandRelease = 0x102A7;
 constexpr int kParamDynamicEqBandFilterType = 0x102A8;
+constexpr int kParamDynamicEqBandDetectorMode = 0x102A9;
+constexpr int kParamDynamicEqBandDetectorLowHz = 0x102AA;
+constexpr int kParamDynamicEqBandDetectorHighHz = 0x102AB;
 
 } // namespace viper::params
 
@@ -570,15 +575,33 @@ struct DynamicEqBandParams {
     }
 };
 
+struct DynamicEqDetectorParams {
+    enum Mode : int {
+        kBroadband = 0,
+        kBandLinked = 1,
+        kCustom = 2,
+    };
+
+    int mode = kBroadband;
+    int low_hz = 9000;
+    int high_hz = 15000;
+
+    bool operator==(const DynamicEqDetectorParams &other) const {
+        return mode == other.mode && low_hz == other.low_hz && high_hz == other.high_hz;
+    }
+};
+
 struct DynamicEqParams {
     bool enable = false;
     uint32_t band_count = 0;
     std::array<DynamicEqBandParams, 10> bands{};
+    // Keep the original band stride and the entire legacy snapshot prefix intact.
+    std::array<DynamicEqDetectorParams, 10> detectors{};
 
     bool operator==(const DynamicEqParams &other) const {
         if (!enable && !other.enable) return true;
         return enable == other.enable && band_count == other.band_count
-               && bands == other.bands;
+               && bands == other.bands && detectors == other.detectors;
     }
 };
 

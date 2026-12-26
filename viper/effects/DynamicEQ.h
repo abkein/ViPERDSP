@@ -1,5 +1,6 @@
 #pragma once
 
+#include "../../include/ViPERParams.h"
 #include "../utils/MultiBiquad.h"
 #include <array>
 
@@ -23,6 +24,7 @@ public:
     void SetBandAttack(uint32_t band, float value);
     void SetBandRelease(uint32_t band, float value);
     void SetBandFilterType(uint32_t band, int value);
+    void SetBandDetector(uint32_t band, const viper::DynamicEqDetectorParams &detector);
 
 private:
     struct BandParam {
@@ -33,6 +35,7 @@ private:
         float attack_ms;
         float release_ms;
         MultiBiquad::FilterType filter_type;
+        viper::DynamicEqDetectorParams detector;
     };
 
     struct BandState {
@@ -42,6 +45,10 @@ private:
         float last_applied_gain_db;
         double attack_coeff;
         double release_coeff;
+        bool valid;
+        uint32_t detector_stages;
+        std::array<MultiBiquad, 4> detector_l;
+        std::array<MultiBiquad, 4> detector_r;
     };
 
     bool enable_;
@@ -55,6 +62,9 @@ private:
     std::array<MultiBiquad, kMaxBands> apply_l_;
     std::array<MultiBiquad, kMaxBands> apply_r_;
 
+    bool ValidApplicationFilter(uint32_t band) const;
+    void RetuneBand(uint32_t band, bool tuning_changed);
+    void ResetBand(uint32_t band);
     void RecalcAttackRelease(uint32_t band);
     void ConfigureApplicationFilter(uint32_t band, float gain_db);
 };

@@ -53,10 +53,11 @@ void MultiBiquad::RefreshFilter(
     double z;
 
     if (type == LOW_SHELF || type == HIGH_SHELF) {
-        y = sin_omega / 2.0
-            * sqrt(
-                (1.0 / gain + gain) * (1.0 / static_cast<double>(q_factor) - 1.0) + 2.0
-            );
+        // A shelf interprets Q as slope. At high gain the selected
+        // slope can have no stable real solution. Fall back to unity slope.
+        const double damping =
+            (1.0 / gain + gain) * (1.0 / static_cast<double>(q_factor) - 1.0) + 2.0;
+        y = sin_omega / 2.0 * sqrt(damping > 0.0 ? damping : 2.0);
         z = sqrt(gain) * 2.0 * y;
     } else if (is_bandwidth) {
         y = sinh(static_cast<double>(q_factor) * log(2.0) * omega / 2.0 / sin_omega)

@@ -4,6 +4,7 @@
 #include "constants.h"
 #include "utils/Crc32.h"
 #include <cmath>
+#include <cstring>
 
 using namespace viper::params;
 
@@ -228,6 +229,10 @@ void ViPER::Process(std::vector<float> &buffer, const uint32_t size) {
 }
 
 bool ViPER::DispatchParamValue(const int param, const viper::ParamValue &value) {
+    auto valid_eq_band = [&] {
+        return value.index >= 0
+               && static_cast<uint32_t>(value.index) < DynamicEQ::kMaxBands;
+    };
     auto require_bool = [&] { return value.type == viper::ParamValueType::kBool; };
     auto require_int = [&] { return value.type == viper::ParamValueType::kInt; };
     auto require_float = [&] { return value.type == viper::ParamValueType::kFloat; };
@@ -251,11 +256,28 @@ bool ViPER::DispatchParamValue(const int param, const viper::ParamValue &value) 
         }
 
         case kParamSetFullParams: {
-            if (!require_bytes() || value.byte_count != sizeof(viper::ViPERParams)) {
+            if (!require_bytes()) return false;
+            constexpr size_t legacy_size = offsetof(viper::ViPERParams, dynamic_eq)
+                                           + offsetof(viper::DynamicEqParams, detectors);
+            viper::ViPERParams params{};
+            auto *dest = reinterpret_cast<uint8_t *>(&params);
+            if (value.byte_count == sizeof(params) || value.byte_count == legacy_size) {
+                // Older snapshots leave the detector array at its Broadband defaults.
+                std::memcpy(dest, value.bytes, value.byte_count);
+            } else if (
+                constexpr size_t gains = 2 * sizeof(float);
+                value.byte_count == sizeof(params) - gains
+                || value.byte_count == legacy_size - gains
+            ) {
+                // Android 2.1.2 predates the two master output gains. Leave both at 1.
+                constexpr size_t prefix = offsetof(viper::MasterLimiterParams, left_gain);
+                std::memcpy(dest, value.bytes, prefix);
+                std::memcpy(
+                    dest + prefix + gains, value.bytes + prefix, value.byte_count - prefix
+                );
+            } else {
                 return false;
             }
-            viper::ViPERParams params;
-            std::memcpy(&params, value.bytes, sizeof(params));
             ApplyParams(params);
             break;
         }
@@ -1103,7 +1125,7 @@ bool ViPER::DispatchParamValue(const int param, const viper::ParamValue &value) 
             break;
         }
         case kParamDynamicEqBandFrequency: {
-            if (!require_int() || value.index < 0) return false;
+            if (!require_int() || !valid_eq_band()) return false;
             VIPER_LOGD("DynEQ: band[%d] freq=%d", value.index, value.int_value);
             dynamic_eq_.SetBandFrequency(
                 value.index, static_cast<float>(value.int_value)
@@ -1111,39 +1133,62 @@ bool ViPER::DispatchParamValue(const int param, const viper::ParamValue &value) 
             break;
         }
         case kParamDynamicEqBandQ: {
-            if (!require_float() || value.index < 0) return false;
+            if (!require_float() || !valid_eq_band()) return false;
             VIPER_LOGD("DynEQ: band[%d] Q=%f", value.index, value.float_value);
             dynamic_eq_.SetBandQ(value.index, value.float_value);
             break;
         }
         case kParamDynamicEqBandGain: {
-            if (!require_float() || value.index < 0) return false;
+            if (!require_float() || !valid_eq_band()) return false;
             VIPER_LOGD("DynEQ: band[%d] gain=%f", value.index, value.float_value);
             dynamic_eq_.SetBandGain(value.index, value.float_value);
             break;
         }
         case kParamDynamicEqBandThreshold: {
-            if (!require_float() || value.index < 0) return false;
+            if (!require_float() || !valid_eq_band()) return false;
             VIPER_LOGD("DynEQ: band[%d] threshold=%f", value.index, value.float_value);
             dynamic_eq_.SetBandThreshold(value.index, value.float_value);
             break;
         }
         case kParamDynamicEqBandAttack: {
-            if (!require_float() || value.index < 0) return false;
+            if (!require_float() || !valid_eq_band()) return false;
             VIPER_LOGD("DynEQ: band[%d] attack=%f", value.index, value.float_value);
             dynamic_eq_.SetBandAttack(value.index, value.float_value);
             break;
         }
         case kParamDynamicEqBandRelease: {
-            if (!require_float() || value.index < 0) return false;
+            if (!require_float() || !valid_eq_band()) return false;
             VIPER_LOGD("DynEQ: band[%d] release=%f", value.index, value.float_value);
             dynamic_eq_.SetBandRelease(value.index, value.float_value);
             break;
         }
         case kParamDynamicEqBandFilterType: {
-            if (!require_int() || value.index < 0) return false;
+            if (!require_int() || !valid_eq_band()) return false;
             VIPER_LOGD("DynEQ: band[%d] filter_type=%d", value.index, value.int_value);
             dynamic_eq_.SetBandFilterType(value.index, value.int_value);
+            break;
+        }
+
+        case kParamDynamicEqBandDetectorMode:
+        case kParamDynamicEqBandDetectorLowHz:
+        case kParamDynamicEqBandDetectorHighHz: {
+            if (!require_int() || !valid_eq_band()) return false;
+            auto &d = last_applied_.dynamic_eq.detectors[value.index];
+            const int v = value.int_value;
+            if (param == kParamDynamicEqBandDetectorMode) {
+                if (v < viper::DynamicEqDetectorParams::kBroadband
+                    || v > viper::DynamicEqDetectorParams::kCustom)
+                    return false;
+                d.mode = v;
+            } else {
+                if (v < 20 || v > 20000) return false;
+                if (param == kParamDynamicEqBandDetectorLowHz) {
+                    d.low_hz = v;
+                } else {
+                    d.high_hz = v;
+                }
+            }
+            dynamic_eq_.SetBandDetector(value.index, d);
             break;
         }
 
@@ -1506,6 +1551,9 @@ void ViPER::ApplyDynamicEq(const viper::DynamicEqParams &p) {
         dynamic_eq_.SetBandAttack(i, b.attack);
         dynamic_eq_.SetBandRelease(i, b.release);
         dynamic_eq_.SetBandFilterType(i, b.filter_type);
+    }
+    for (uint32_t i = 0; i < p.detectors.size(); i++) {
+        dynamic_eq_.SetBandDetector(i, p.detectors[i]);
     }
     last_applied_.dynamic_eq = p;
 }
